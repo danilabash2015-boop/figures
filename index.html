@@ -202,7 +202,8 @@ async function unseal(){const n=++turn,out=[];
       if(m.f){const a=JSON.parse(plain);o.name=String(a.name);o.d=String(a.data);o.n=m.n;o.text=kind(o.d,o.name)}
       opened.set(m.id,o)}catch{continue}
     out.push(o)}
-  if(n===turn){inbox=out;update()}}
+  if(n===turn){inbox=out;update();
+    for(const m of out)if(m.t>since-5000&&!told.has(m.id)){told.add(m.id);notify(users[m.from]?.name||'Figures',label(m.text),'msg-'+m.from)}}}
 async function photo1280(file){const url=URL.createObjectURL(file),img=new Image();img.src=url;
   try{await img.decode();const k=Math.min(1,1280/Math.max(img.width,img.height)),c=h('canvas',{width:Math.round(img.width*k),height:Math.round(img.height*k)}),x=c.getContext('2d');
     x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.8)}finally{URL.revokeObjectURL(url)}}
@@ -274,6 +275,14 @@ function themeMenu(){const to=peer;menu('Тема чата',THEMES.map((name,n)=
   try{await db.doc('data/users/'+uid+'/lists/themes/'+to).set({n})}catch(x){oops(x)}},'sw t'+n]))}
 function chatMenu(){menu('Чат',[['Тема чата',themeMenu],['Очистить историю',()=>{const list=msgs(peer);
   menu('Очистить историю?',[['Только у меня',()=>erase(list,false),'danger'],['У меня и мои сообщения у собеседника',()=>erase(list,true),'danger']])}]])}
+// ---- notifications (work while the app is running, also in the background)
+navigator.serviceWorker?.register('sw.js').catch(()=>{});
+const since=Date.now(),told=new Set();
+async function notify(title,body,tag){if(!document.hidden||window.Notification?.permission!=='granted')return;
+  const reg=await navigator.serviceWorker?.getRegistration();
+  reg?.showNotification(title,{body,tag,renotify:true,icon:'icon-192.png',vibrate:[200,100,200]})}
+async function allowNotify(){if(!window.Notification)return note('Этот браузер не поддерживает уведомления.');
+  const r=await Notification.requestPermission();render();if(r!=='granted')note('Уведомления запрещены. Разрешите их в настройках сайта.')}
 // ---- online status
 const isOn=u=>u?.on&&Date.now()-u.seen<150000;
 const statusText=u=>isOn(u)?'в сети':u?.seen?'был(а) '+when(u.seen):'не в сети';
@@ -321,7 +330,7 @@ async function startCall(video){if(call)return;const to=peer,c=call={id:rid(),pe
     if(call!==c)return;await signal(to,c.id,'offer',{sdp:pc.localDescription.toJSON(),video});
     c.timeout=setTimeout(()=>finish('Не отвечает',true),45000)}
   catch(x){if(call===c)finish(x.name==='NotAllowedError'?'Разрешите доступ к микрофону и камере':'Не получилось позвонить',false)}}
-function incoming(from,id,d){const c=call={id,peer:from,...screenFor(from,d.video)};c.say(d.video?'Видеозвонок…':'Входящий звонок…');c.stop=ringer();
+function incoming(from,id,d){const c=call={id,peer:from,...screenFor(from,d.video)};c.say(d.video?'Видеозвонок…':'Входящий звонок…');c.stop=ringer();notify('Figures',(users[from]?.name||'Кто-то')+(d.video?' звонит вам по видео':' звонит вам'),'call');
   c.timeout=setTimeout(()=>finish('Пропущенный звонок',false),45000);
   c.btns.replaceChildren(btn('✕','Отклонить',()=>finish('Отклонён',true),'red'),btn('📞','Принять',async()=>{
     c.stop();clearTimeout(c.timeout);c.say('Соединение…');controls(c);
@@ -394,7 +403,7 @@ function render(){
   if(!me||view==='profile')return register();
   if(view==='settings'){
     const light=document.documentElement.classList.contains('light');
-    return app.replaceChildren(h('header',{},h('b',{textContent:'Настройки'})),h('div',{className:'search'+(fresh?' enter':'')},h('button',{textContent:light?'Тёмная тема':'Светлая тема',onclick:()=>{setTheme(!light);render()}}),' ',h('button',{textContent:'Выйти',onclick:()=>window.figuryLogout()})),nav());
+    return app.replaceChildren(h('header',{},h('b',{textContent:'Настройки'})),h('div',{className:'search'+(fresh?' enter':'')},h('button',{textContent:light?'Тёмная тема':'Светлая тема',onclick:()=>{setTheme(!light);render()}}),' ',h('button',{textContent:'Выйти',onclick:()=>window.figuryLogout()}),' ',h('button',{textContent:window.Notification?.permission==='granted'?'Уведомления включены ✓':'Включить уведомления',onclick:allowNotify})),h('p',{className:'err',id:'err'}),nav());
   }
   if(view==='list'||view==='contacts'){
     const s=h('input',{placeholder:'Поиск по юзернейму или имени',value:query,oninput:()=>{query=s.value;fillList()}});
