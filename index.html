@@ -103,6 +103,16 @@ body[data-theme="3"]{background:linear-gradient(160deg,#0b2416,#1f5a37 55%,#4d7d
 body[data-theme="4"]{background:linear-gradient(160deg,#1f1640,#4f3a8f 55%,#8a63b8)}body[data-theme="4"] .msg.me:not(.bare){background:linear-gradient(145deg,#ffffff50,#ffffff00 50%),#8b5cf6d9}
 .sheet .sw.t5{background:linear-gradient(160deg,#000,#10121a 60%,#1b1f2e);color:#fff}
 body[data-theme="5"]{background:linear-gradient(160deg,#000,#10121a 60%,#1b1f2e)}body[data-theme="5"] .msg.me:not(.bare){background:linear-gradient(145deg,#ffffff50,#ffffff00 50%),#3f4666d9}
+header b small{display:block;font:400 13px Rubik,system-ui;color:var(--mut)}header b small.on{color:#4cd964}
+header{gap:8px}header .icon{width:40px;height:40px;font-size:18px}
+.dot{position:relative;flex:none}.dot.on::after{content:'';position:absolute;right:1px;bottom:1px;width:15px;height:15px;border-radius:50%;background:#4cd964;border:3px solid var(--bg)}
+.row>.dot{flex:none}
+.callbox{position:fixed;inset:0;z-index:20;background:linear-gradient(160deg,#101826,#2a1f4a);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:48px 20px}
+.callbox .who{z-index:1;display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;text-shadow:0 1px 6px #000}
+.callbox video{position:absolute;object-fit:cover}.callbox .far{inset:0;width:100%;height:100%}.callbox .near{right:14px;bottom:130px;width:100px;height:140px;border-radius:16px;z-index:1;transform:scaleX(-1)}
+.callbox .hide{width:1px;height:1px;opacity:0}
+.callbox .btns{z-index:1;display:flex;gap:40px}.callbox .btns button{min-width:68px;height:68px;border-radius:34px;font-size:24px;color:#fff}
+.callbox .btns .red{background:#e5484d}.callbox .btns .green{background:#30a46c}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body>
 <div id="app"><div class="reg">Загрузка…</div></div>
@@ -264,6 +274,60 @@ function themeMenu(){const to=peer;menu('Тема чата',THEMES.map((name,n)=
   try{await db.doc('data/users/'+uid+'/lists/themes/'+to).set({n})}catch(x){oops(x)}},'sw t'+n]))}
 function chatMenu(){menu('Чат',[['Тема чата',themeMenu],['Очистить историю',()=>{const list=msgs(peer);
   menu('Очистить историю?',[['Только у меня',()=>erase(list,false),'danger'],['У меня и мои сообщения у собеседника',()=>erase(list,true),'danger']])}]])}
+// ---- online status
+const isOn=u=>u?.on&&Date.now()-u.seen<150000;
+const statusText=u=>isOn(u)?'в сети':u?.seen?'был(а) '+when(u.seen):'не в сети';
+function beat(on){if(!me||!db)return;const{id,...d}=me;me.on=on;me.seen=Date.now();
+  db.doc('users/'+uid).set({...d,photo:d.photo||'',on,seen:me.seen}).catch(()=>{})}
+function showStatus(){const e=document.getElementById('status');if(e){e.textContent=statusText(users[peer]);e.className=isOn(users[peer])?'on':''}}
+// ---- calls (WebRTC, signalling goes through the encrypted inbox)
+const ICE={iceServers:[{urls:['stun:stun.cloudflare.com:3478','stun:stun.l.google.com:19302','stun:stun.sipnet.ru:3478']}]};
+let call=null,signals=[];const handled=new Set();
+async function signal(to,id,type,data){await db.doc('inbox/'+to+'/msgs/'+id+'-'+type).set({from:uid,t:Date.now(),sig:type,call:id,...await seal(to,JSON.stringify(data))})}
+async function pump(){if(!started||!priv)return;
+  for(const m of signals){if(handled.has(m.id)||!users[m.from])continue;handled.add(m.id);
+    db.doc('inbox/'+uid+'/msgs/'+m.id).delete().catch(()=>{});
+    if(Date.now()-m.t>90000)continue;
+    try{const d=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bin(m.iv)},await shared(m.from),bin(m.c))));
+      if(m.sig==='offer'){if(call)signal(m.from,m.call,'end',{why:'busy'}).catch(()=>{});else incoming(m.from,m.call,d)}
+      else if(call?.id===m.call&&call.peer===m.from){
+        if(m.sig==='answer'&&call.pc){call.say('Соединение…');await call.pc.setRemoteDescription(d.sdp)}
+        if(m.sig==='end')finish(d.why==='busy'?'Занято':'Звонок завершён',false)}}catch{}}}
+function screenFor(to,video){const u=users[to],st=h('p',{}),far=h('video',{autoplay:true,playsInline:true,className:'far'+(video?'':' hide')}),
+  near=h('video',{autoplay:true,playsInline:true,muted:true,className:'near'+(video?'':' hide')}),btns=h('div',{className:'btns'});
+  const o=h('div',{className:'callbox'},far,near,h('div',{className:'who'},avatar(u),h('h2',{textContent:u.name}),st),btns);document.body.append(o);
+  return{o,far,near,btns,say:t=>st.textContent=t}}
+function ringer(){let ctx;const beep=()=>{navigator.vibrate?.([300,150,300]);try{ctx??=new AudioContext();const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=520;g.gain.value=.08;o.connect(g).connect(ctx.destination);o.start();o.stop(ctx.currentTime+.5)}catch{}};
+  beep();const t=setInterval(beep,1600);let done=false;return()=>{if(done)return;done=true;clearInterval(t);navigator.vibrate?.(0);ctx?.close()}}
+const btn=(t,label,fn,c)=>h('button',{type:'button',textContent:t,ariaLabel:label,className:c||'',onclick:fn});
+async function media(c,video){const stream=await navigator.mediaDevices.getUserMedia({audio:true,video:video?{facingMode:'user'}:false});
+  if(call!==c){stream.getTracks().forEach(t=>t.stop());throw Error('gone')}
+  c.stream=stream;c.near.srcObject=stream;
+  const pc=c.pc=new RTCPeerConnection(ICE);stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+  pc.ontrack=e=>{c.far.srcObject=e.streams[0];c.far.play().catch(()=>{})};
+  pc.onconnectionstatechange=()=>{if(call!==c)return;
+    if(pc.connectionState==='connected'){clearTimeout(c.timeout);c.stop?.();if(!c.t0){c.t0=Date.now();c.timer=setInterval(()=>{const n=Math.floor((Date.now()-c.t0)/1000);c.say(Math.floor(n/60)+':'+String(n%60).padStart(2,'0'))},500)}}
+    if(pc.connectionState==='failed')finish('Не удалось соединиться. Попробуйте другую сеть или Wi‑Fi.',true)};
+  return pc}
+const gathered=pc=>new Promise(ok=>{if(pc.iceGatheringState==='complete')return ok();const t=setTimeout(ok,3000);pc.addEventListener('icegatheringstatechange',()=>{if(pc.iceGatheringState==='complete'){clearTimeout(t);ok()}})});
+function controls(c){const mute=btn('🎙️','Микрофон',()=>{const t=c.stream?.getAudioTracks()[0];if(t){t.enabled=!t.enabled;mute.textContent=t.enabled?'🎙️':'🔇'}});
+  c.btns.replaceChildren(mute,btn('✕','Завершить',()=>finish('Звонок завершён',true),'red'))}
+function finish(text,tell){const c=call;if(!c)return;call=null;c.stop?.();clearInterval(c.timer);clearTimeout(c.timeout);
+  c.stream?.getTracks().forEach(t=>t.stop());c.pc?.close();if(tell)signal(c.peer,c.id,'end',{}).catch(()=>{});
+  c.say(text);c.btns.replaceChildren(btn('Закрыть','Закрыть',()=>c.o.remove()));setTimeout(()=>c.o.remove(),text.length>30?6000:1800)}
+async function startCall(video){if(call)return;const to=peer,c=call={id:rid(),peer:to,...screenFor(to,video)};
+  c.say('Вызов…');controls(c);
+  try{const pc=await media(c,video);await pc.setLocalDescription(await pc.createOffer());await gathered(pc);
+    if(call!==c)return;await signal(to,c.id,'offer',{sdp:pc.localDescription.toJSON(),video});
+    c.timeout=setTimeout(()=>finish('Не отвечает',true),45000)}
+  catch(x){if(call===c)finish(x.name==='NotAllowedError'?'Разрешите доступ к микрофону и камере':'Не получилось позвонить',false)}}
+function incoming(from,id,d){const c=call={id,peer:from,...screenFor(from,d.video)};c.say(d.video?'Видеозвонок…':'Входящий звонок…');c.stop=ringer();
+  c.timeout=setTimeout(()=>finish('Пропущенный звонок',false),45000);
+  c.btns.replaceChildren(btn('✕','Отклонить',()=>finish('Отклонён',true),'red'),btn('📞','Принять',async()=>{
+    c.stop();clearTimeout(c.timeout);c.say('Соединение…');controls(c);
+    try{const pc=await media(c,d.video);await pc.setRemoteDescription(d.sdp);await pc.setLocalDescription(await pc.createAnswer());await gathered(pc);
+      if(call!==c)return;await signal(from,id,'answer',{sdp:pc.localDescription.toJSON()});c.timeout=setTimeout(()=>finish('Не удалось соединиться. Попробуйте другую сеть или Wi‑Fi.',true),30000)}
+    catch(x){if(call===c)finish(x.name==='NotAllowedError'?'Разрешите доступ к микрофону и камере':'Не получилось ответить',true)}},'green'))}
 const app=document.getElementById('app');
 const h=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
 function avatar(u){let n=0;for(const c of u.id)n=(n*31+c.charCodeAt(0))>>>0;const a=h('span',{className:'av',textContent:(u.name||'?')[0].toUpperCase()});a.style.background=['#e8655a','#e99a3c','#3db88a','#4a90e2','#9b6ddb','#d9609a'][n%6];if(u.photo?.startsWith('data:image/jpeg;base64,'))a.replaceChildren(h('img',{src:u.photo,alt:''}));return a}
@@ -295,11 +359,11 @@ function register(){
     if(!n)return err.textContent='Введите имя';
     if(!/^[a-z0-9_]{4,24}$/.test(u))return err.textContent='Юзернейм: 4–24 символа, a–z, 0–9, _';
     if(Object.values(users).some(x=>x.id!==uid&&x.nick===u))return err.textContent='Этот юзернейм занят';
-    try{const d={name:n,nick:u,phone:tel.value.trim(),photo,pub:await myKey()};await db.doc('users/'+uid).set(d);me=users[uid]={...d,id:uid};view='list';render()}catch(x){oops(x)}};
+    try{const d={name:n,nick:u,phone:tel.value.trim(),photo,pub:await myKey()};Object.assign(d,{on:true,seen:Date.now()});await db.doc('users/'+uid).set(d);me=users[uid]={...d,id:uid};view='list';render()}catch(x){oops(x)}};
   app.replaceChildren(f,...(me?[nav()]:[]));
 }
 const when=t=>{const d=new Date(t);return d.toDateString()===new Date().toDateString()?d.toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'}):d.toLocaleDateString('ru',{day:'numeric',month:'short'})};
-function row(u,sub,t,n){return h('div',{className:'row',onclick:()=>open(u.id)},avatar(u),h('div',{},
+function row(u,sub,t,n){return h('div',{className:'row',onclick:()=>open(u.id)},h('span',{className:'dot'+(isOn(u)?' on':'')},avatar(u)),h('div',{},
   h('div',{className:'line'},h('b',{textContent:u.name}),h('small',{className:'time',textContent:t?when(t):''})),
   h('div',{className:'line'},h('small',{textContent:sub}),...(n?[h('span',{className:'badge',textContent:n})]:[]))))}
 async function open(id){peer=id;view='chat';render();
@@ -315,6 +379,7 @@ function fillList(){
   if(!found.length)box.append(h('p',{className:'mut',textContent:q?'Никого не найдено':book?'Контактов пока нет. Найдите друга через поиск.':'Пока нет чатов. Найдите друга по юзернейму.'}));
 }
 function fillChat(){
+  showStatus();
   const box=document.getElementById('chat');if(!box)return;
   const all=msgs(peer),before=box.dataset.n,grew=before===undefined||all.length>+before;box.dataset.n=all.length;
   const want=all.map((m,i)=>bubble(m,before!==undefined&&grew&&i===all.length-1));
@@ -370,12 +435,13 @@ function render(){
     const text=i.value.trim();if(!text)return record();i.value='';drafts[to]='';sync();
     try{await sendText(to,text)}catch(x){i.value=drafts[to]=text;sync();oops(x)}};
   sync();
-  app.replaceChildren(h('header',{},h('button',{className:'icon',textContent:'←',ariaLabel:'Назад',onclick:()=>{view='list';render()}}),avatar(u),h('b',{textContent:u.name+' · @'+u.nick}),
+  app.replaceChildren(h('header',{},h('button',{className:'icon',textContent:'←',ariaLabel:'Назад',onclick:()=>{view='list';render()}}),avatar(u),h('b',{},u.name,h('small',{id:'status'})),
+      h('button',{className:'icon',textContent:'📞',ariaLabel:'Позвонить',onclick:()=>startCall(false)}),h('button',{className:'icon',textContent:'📹',ariaLabel:'Видеозвонок',onclick:()=>startCall(true)}),
       h('button',{className:'icon',textContent:'⋮',ariaLabel:'Меню чата',onclick:chatMenu})),
     h('div',{className:'scroll'+(fresh?' slide':''),id:'chat'}),h('p',{className:'err',id:'err'}),panel,f);
   fillChat();
 }
-const update=()=>{if(!started)return;applyTheme();view==='list'||view==='contacts'?fillList():view==='chat'&&fillChat()};
+const update=()=>{if(!started)return;pump();applyTheme();view==='list'||view==='contacts'?fillList():view==='chat'&&fillChat()};
 async function main(saved){
   try{setTheme(!!localStorage.getItem('light'))}catch{}
   ({drafts={},view='list',peer=null}=saved);
@@ -386,11 +452,14 @@ async function main(saved){
     ready.add(key);
     if(key==='u'&&started)unseal();
     if(!started&&ready.size===6){started=true;me=users[uid];
+      beat(!document.hidden);setInterval(()=>{if(!document.hidden)beat(true);showStatus();if(view==='list'||view==='contacts')fillList()},60000);
+      document.addEventListener('visibilitychange',()=>{if(!call)beat(!document.hidden)});addEventListener('pagehide',()=>beat(false));
+      setTimeout(pump,1500);
       (me?myKey().then(()=>unseal()):Promise.resolve()).then(render,()=>fail('Не удалось загрузить ключ. Обновите страницу.'))}else update()},()=>fail('Нет доступа к серверу. Проверьте правила базы и обновите страницу.'));
   watch('data/users/'+uid+'/lists/read','r',a=>reads=Object.fromEntries(a.map(x=>[x.id,x.t])));
   watch('data/users/'+uid+'/lists/themes','t',a=>themes=Object.fromEntries(a.map(x=>[x.id,x.n])));
   watch('users','u',a=>users=Object.fromEntries(a.map(x=>[x.id,x])));
-  watch('inbox/'+uid+'/msgs','i',a=>{raw=a;unseal()});
+  watch('inbox/'+uid+'/msgs','i',a=>{raw=a.filter(m=>!m.sig);signals=a.filter(m=>m.sig);pump();unseal()});
   watch('data/users/'+uid+'/lists/sent','s',a=>sent=join(a,'d'));
   watch('data/users/'+uid+'/lists/contacts','c',a=>contacts=new Set(a.map(x=>x.id)));
 }
