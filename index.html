@@ -153,6 +153,10 @@ header .icon,.fab{display:grid;place-items:center}form.send button{display:grid;
 .chips .sw.t3{background:#1f5a37;color:#fff}
 .chips .sw.t4{background:#4f3a8f;color:#fff}
 .chips .sw.t5{background:#10121a;color:#fff}
+.rx{width:max-content;margin-top:4px;padding:2px 8px;border-radius:14px;background:#0003;font-size:17px;animation:pop .25s}.rx:empty{display:none}
+.rpick{display:flex;gap:4px;justify-content:space-between}.rpick button{flex:1;min-width:0;padding:8px 0;font-size:24px;background:var(--glass)}.rpick .on{outline:2px solid var(--a)}
+.msg .from{display:block;font-size:13px;color:var(--a2);filter:brightness(1.3)}
+.pickrow{display:flex;gap:12px;align-items:center;flex:none;cursor:pointer}.pickrow input{width:22px;height:22px;flex:none;accent-color:var(--a)}.pickrow .av{width:40px;height:40px;font-size:17px}.sheet input:not([type=checkbox]){flex:none}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style></head><body>
 <div id="app"><div class="reg">Загрузка…</div></div>
@@ -239,11 +243,13 @@ async function unseal(){const n=++turn,out=[];
   for(const m of join(raw,'c')){let o=opened.get(m.id);
     if(!o)try{const plain=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bin(m.iv)},await shared(m.from),bin(m.c)));
       o={id:m.id,from:m.from,t:m.t,text:plain};
-      if(m.f){const a=JSON.parse(plain);o.name=String(a.name);o.d=String(a.data);o.n=m.n;o.text=kind(o.d,o.name)}
+      const j=m.f||m.grp?JSON.parse(plain):null;
+      if(m.grp){o.g={id:String(j.g.id),name:String(j.g.name).slice(0,40),m:j.g.m.map(String)};o.gid=o.g.id;if(!o.gid.startsWith('g_'))throw 0;o.text=String(j.x??'')}
+      if(m.f){const a=j;o.name=String(a.name);o.d=String(a.data);o.n=m.n;o.text=kind(o.d,o.name)}
       opened.set(m.id,o)}catch{continue}
     out.push(o)}
-  if(n===turn){inbox=out;update();
-    for(const m of out)if(m.t>since-5000&&!told.has(m.id)){told.add(m.id);notify(users[m.from]?.name||'Комета',label(m.text),'msg-'+m.from)}}}
+  if(n===turn){inbox=out;out.forEach(learn);update();
+    for(const m of out)if(m.t>since-5000&&!told.has(m.id)){told.add(m.id);typingAt[chatOf(m)]=0;notify((m.g?m.g.name+': ':'')+(users[m.from]?.name||'Комета'),label(m.text),'msg-'+m.from)}}}
 async function photo1280(file){const url=URL.createObjectURL(file),img=new Image();img.src=url;
   try{await img.decode();const k=Math.min(1,1280/Math.max(img.width,img.height)),c=h('canvas',{width:Math.round(img.width*k),height:Math.round(img.height*k)}),x=c.getContext('2d');
     x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.8)}finally{URL.revokeObjectURL(url)}}
@@ -255,11 +261,13 @@ async function sendFile(to,file){let name=file.name.slice(-100),data;
 const isAud=d=>/^data:audio\/[^,]*;base64,/.test(d);
 const kind=(d,name)=>isImg(d)?'Фото':isAud(d)?(name.startsWith('Голосовое')?'Голосовое':'Аудио: '+name):'Файл: '+name;
 const rid=()=>Date.now()+'-'+Math.random().toString(36).slice(2,8);
-async function sendData(to,name,data){const sealed=await seal(to,JSON.stringify({name,data})),t=Date.now(),id=rid();
-  await put('inbox/'+to+'/msgs',id,{from:uid,t,iv:sealed.iv,f:1},'c',sealed.c,{from:uid});
-  await put('data/users/'+uid+'/lists/sent',id,{from:uid,to,t,name,text:kind(data,name),k:Math.ceil(sealed.c.length/PART)},'d',data,{})}
-async function sendText(to,text){const id=rid(),m={from:uid,to,text,t:Date.now()};
-  await db.doc('inbox/'+to+'/msgs/'+id).set({from:uid,t:m.t,...await seal(to,text)});await db.doc('data/users/'+uid+'/lists/sent/'+id).set(m)}
+async function sendData(to,name,data){const g=groups[to]&&pack(to),t=Date.now(),id=rid();let k=1;
+  for(const r of targets(to)){const sealed=await seal(r,JSON.stringify(g?{name,data,g}:{name,data}));k=Math.ceil(sealed.c.length/PART);
+    await put('inbox/'+r+'/msgs',id,{from:uid,t,iv:sealed.iv,f:1,...(g?{grp:1}:{})},'c',sealed.c,{from:uid})}
+  await put('data/users/'+uid+'/lists/sent',id,{from:uid,to,t,name,text:kind(data,name),k,...(g?{gid:to,gm:targets(to)}:{})},'d',data,{})}
+async function sendText(to,text){const g=groups[to]&&pack(to),id=rid(),m={from:uid,to,text,t:Date.now(),...(g?{gid:to,gm:targets(to)}:{})};
+  for(const r of targets(to))await db.doc('inbox/'+r+'/msgs/'+id).set({from:uid,t:m.t,...(g?{grp:1}:{}),...await seal(r,g?JSON.stringify({g,x:text}):text)});
+  await db.doc('data/users/'+uid+'/lists/sent/'+id).set(m)}
 const blobUrl=d=>{try{return URL.createObjectURL(new Blob([bin(d.split(',')[1])],{type:'application/octet-stream'}))}catch{return'#'}};
 function zoom(m){const o=h('div',{className:'zoom',onclick:e=>{if(e.target.tagName!=='A')o.remove()}},
   h('img',{src:m.d,alt:''}),h('a',{href:blobUrl(m.d),download:m.name,textContent:'Сохранить'}));document.body.append(o)}
@@ -273,11 +281,11 @@ function body(m){
 const note=t=>{const p=document.getElementById('err');if(p)p.textContent=t};
 function menu(title,items){const o=h('div',{className:'sheet',onclick:e=>{if(e.target===o)o.remove()}});
   o.append(h('div',{},h('b',{textContent:title}),...items.map(([t,fn,c])=>h('button',{type:'button',className:c||'',textContent:t,onclick:()=>{o.remove();fn()}})),
-    h('button',{type:'button',className:'quiet',textContent:'Отмена',onclick:()=>o.remove()})));document.body.append(o)}
+    h('button',{type:'button',className:'quiet',textContent:'Отмена',onclick:()=>o.remove()})));document.body.append(o);return o}
 async function removeMsg(m,both){
   const wipe=async(base,parts)=>{await db.doc(base).delete();await Promise.all(Array.from({length:parts-1},(_,i)=>db.doc(base+'_'+(i+1)).delete()))};
   if(m.from!==uid)return wipe('inbox/'+uid+'/msgs/'+m.id,m.n||1);
-  if(both)await wipe('inbox/'+m.to+'/msgs/'+m.id,m.k||(m.n?9:1));
+  if(both)for(const r of m.gm||[m.to])await wipe('inbox/'+r+'/msgs/'+m.id,m.k||(m.n?9:1));
   await wipe('data/users/'+uid+'/lists/sent/'+m.id,m.n||1)}
 async function erase(list,both){note('Удаляю…');const r=await Promise.allSettled(list.map(m=>removeMsg(m,both)));
   note(r.some(x=>x.status==='rejected')?'Не всё удалилось. Проверьте новые правила в Firebase.':'')}
@@ -285,19 +293,64 @@ function msgMenu(m){const items=[];
   if(!m.d&&!isStk(m.text))items.push(['Копировать',()=>navigator.clipboard.writeText(m.text).catch(()=>{})]);
   items.push(['Удалить у меня',()=>erase([m],false),'danger']);
   if(m.from===uid)items.push(['Удалить у обоих',()=>erase([m],true),'danger']);
-  menu('Сообщение',items)}
+  const o=menu('Сообщение',items),row=h('div',{className:'rpick'},...REACT.map(x=>h('button',{type:'button',textContent:x,ariaLabel:'Реакция '+x,
+    className:myReacts[m.id]?.e===x?'on':'',onclick:()=>{o.remove();react(m,x)}})));
+  o.firstChild.insertBefore(row,o.firstChild.children[1])}
 const bubbles=new Map();
 function bubble(m,pop){const key=m.from+m.id;let e=bubbles.get(key);if(e)return e;
   e=h('div',{className:'msg'+(m.from===uid?' me':'')+(pop?' pop':'')},body(m),
     h('small',{textContent:new Date(m.t).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}));
+  if(m.gid&&m.from!==uid)e.prepend(h('b',{className:'from',textContent:users[m.from]?.name||'Участник'}));
+  e.append(e.rx=h('div',{className:'rx'}));
   e.onclick=x=>{if(!x.target.closest('.pic,audio,a'))msgMenu(m)};e.oncontextmenu=x=>{x.preventDefault();msgMenu(m)};
   e.onanimationend=()=>e.classList.remove('pop');bubbles.set(key,e);return e}
 const THEMES=['Стекло','Океан','Закат','Лес','Лаванда','Ночь'];let themes={},rec=null;
 const applyTheme=()=>{document.body.dataset.theme=view==='chat'&&me&&(themes[peer]??prefs.bg)||''};
 function themeMenu(){const to=peer;menu('Тема чата',THEMES.map((name,n)=>[name,async()=>{themes[to]=n;applyTheme();
   try{await db.doc('data/users/'+uid+'/lists/themes/'+to).set({n})}catch(x){oops(x)}},'sw t'+n]))}
-function chatMenu(){menu('Чат',[['Тема чата',themeMenu],['Очистить историю',()=>{const list=msgs(peer);
+function chatMenu(){menu('Чат',[...(groups[peer]?[['Участники',members],['Выйти из группы',leaveGroup,'danger']]:[]),['Тема чата',themeMenu],['Очистить историю',()=>{const list=msgs(peer);
   menu('Очистить историю?',[['Только у меня',()=>erase(list,false),'danger'],['У меня и мои сообщения у собеседника',()=>erase(list,true),'danger']])}]])}
+// ---- groups
+let groups={};
+const chatOf=m=>m.gid||m.from;
+const targets=to=>groups[to]?groups[to].m.filter(x=>x!==uid&&users[x]):[to];
+const pack=id=>({id,name:groups[id].name,m:groups[id].m});
+const groupRef=id=>db.doc('data/users/'+uid+'/lists/groups/'+id);
+function learn(m){if(!m.g||!started||m.from===uid||!m.g.m.includes(uid))return;const g=groups[m.gid];
+  if(!g){if(!m.g.m.includes(m.from))return;groups[m.gid]={id:m.gid,name:m.g.name,m:m.g.m};groupRef(m.gid).set({name:m.g.name,m:m.g.m}).catch(()=>{})}
+  else if(!g.left&&g.m.includes(m.from)&&!m.g.m.includes(m.from)){g.m=g.m.filter(x=>x!==m.from);groupRef(m.gid).set({name:g.name,m:g.m}).catch(()=>{})}}
+function newGroup(){const people=Object.values(users).filter(u=>u.id!==uid&&(contacts.has(u.id)||msgs(u.id).length));
+  if(!people.length)return note('Сначала найдите друзей через поиск и откройте с ними чат.');
+  const o=h('div',{className:'sheet',onclick:e=>{if(e.target===o)o.remove()}}),name=h('input',{placeholder:'Название группы',maxLength:40}),err=h('p',{className:'err'});
+  const checks=people.map(u=>h('input',{type:'checkbox',value:u.id}));
+  const make=h('button',{type:'button',textContent:'Создать',onclick:async()=>{const n=name.value.trim(),sel=checks.filter(c=>c.checked).map(c=>c.value);
+    if(!n)return err.textContent='Введите название';if(!sel.length)return err.textContent='Отметьте хотя бы одного человека';
+    const id='g_'+rid();make.disabled=true;groups[id]={id,name:n,m:[uid,...sel]};
+    try{await groupRef(id).set({name:n,m:groups[id].m});await sendText(id,'Создана группа «'+n+'»');o.remove();open(id)}catch(x){make.disabled=false;err.textContent='Не получилось. Проверьте интернет.'}}});
+  o.append(h('div',{},h('b',{textContent:'Новая группа'}),name,...people.map((u,i)=>h('label',{className:'pickrow'},checks[i],avatar(u),h('span',{textContent:u.name}))),err,make,
+    h('button',{type:'button',className:'quiet',textContent:'Отмена',onclick:()=>o.remove()})));document.body.append(o)}
+function members(){const g=groups[peer];menu('Участники: '+g.m.length,g.m.map(id=>[id===uid?'Вы':users[id]?.name||'Участник',()=>{if(id!==uid)open(id)}]))}
+function leaveGroup(){const id=peer,g=groups[id];menu('Выйти из группы?',[['Выйти',async()=>{const all=g.m;
+  try{g.m=all.filter(x=>x!==uid);const rest=g.m;
+    for(const r of rest.filter(x=>users[x]))await db.doc('inbox/'+r+'/msgs/'+rid()).set({from:uid,t:Date.now(),grp:1,...await seal(r,JSON.stringify({g:{id,name:g.name,m:rest},x:me.name+' покинул(а) группу'}))});
+    g.left=true;await groupRef(id).set({name:g.name,m:rest,left:true});view='list';render()}catch(x){g.m=all;oops(x)}},'danger']])}
+// ---- reactions and "typing"
+const others=m=>m.gid?(groups[m.gid]?.m||[]).filter(x=>x!==uid&&users[x]):[m.from===uid?m.to:m.from];
+const REACT=['❤️','👍','😂','😮','😢','🔥'];let reactIn=[],myReacts={};const typingAt={},typingWho={};let lastPing=0;
+const isTyping=id=>Date.now()-(typingAt[id]||0)<6000;
+function reactionsFor(m){const out=[];
+  if(myReacts[m.id])out.push(myReacts[m.id].e);
+  for(const o of others(m)){const x=reactIn.filter(x=>x.m===m.id&&x.from===o).sort((a,b)=>a.t-b.t).at(-1);if(x&&REACT.includes(x.e))out.push(x.e)}
+  return out.join(' ')}
+async function react(m,e){const list=others(m),prev=myReacts[m.id],mine=db.doc('data/users/'+uid+'/lists/reactions/'+m.id);
+  try{if(prev?.rid)for(const r of list)await db.doc('inbox/'+r+'/msgs/'+prev.rid).delete();
+    if(prev?.e===e)return await mine.delete();
+    const id='rx-'+rid();for(const r of list)await db.doc('inbox/'+r+'/msgs/'+id).set({from:uid,t:Date.now(),sig:'react',m:m.id,e});await mine.set({e,rid:id})}catch(x){oops(x)}}
+function typingPing(to){if(Date.now()-lastPing<4000)return;lastPing=Date.now();
+  const id='ty-'+rid();for(const r of targets(to))db.doc('inbox/'+r+'/msgs/'+id).set({from:uid,t:Date.now(),sig:'typing',...(groups[to]?{gid:to,who:me.name}:{})}).catch(()=>{})}
+function typingIn(list){for(const m of list){if(handled.has(m.id))continue;handled.add(m.id);db.doc('inbox/'+uid+'/msgs/'+m.id).delete().catch(()=>{});
+    if(Date.now()-m.t>30000)continue;typingAt[chatOf(m)]=Date.now();if(m.gid)typingWho[m.gid]=String(m.who||'');
+    const redraw=()=>{showStatus();if(view==='list')fillList()};redraw();setTimeout(redraw,6200)}}
 // ---- notifications (work while the app is running, also in the background)
 navigator.serviceWorker?.register('sw.js').catch(()=>{});
 const since=Date.now(),told=new Set();
@@ -311,7 +364,7 @@ const isOn=u=>u?.on&&Date.now()-u.seen<150000;
 const statusText=u=>isOn(u)?'в сети':u?.seen?'был(а) '+when(u.seen):'не в сети';
 function beat(on){if(!me||!db)return;const{id,...d}=me;me.on=on;me.seen=Date.now();
   db.doc('users/'+uid).set({...d,photo:d.photo||'',on,seen:me.seen}).catch(()=>{})}
-function showStatus(){const e=document.getElementById('status');if(e){e.textContent=statusText(users[peer]);e.className=isOn(users[peer])?'on':''}}
+function showStatus(){const e=document.getElementById('status'),g=groups[peer];if(e&&g){const t=isTyping(peer);e.textContent=t?typingWho[peer]+' печатает…':'участников: '+g.m.length;e.className=t?'on':''}else if(e){const t=isTyping(peer);e.textContent=t?'печатает…':statusText(users[peer]);e.className=t||isOn(users[peer])?'on':''}}
 // ---- calls (WebRTC, signalling goes through the encrypted inbox)
 const ICE={iceServers:[{urls:['stun:stun.cloudflare.com:3478','stun:stun.l.google.com:19302','stun:stun.sipnet.ru:3478']}]};
 let call=null,signals=[];const handled=new Set();
@@ -395,15 +448,15 @@ function avatar(u){let n=0;for(const c of u.id)n=(n*31+c.charCodeAt(0))>>>0;cons
 async function shrink(file){const url=URL.createObjectURL(file),img=new Image();img.src=url;await img.decode();
   const c=h('canvas',{width:160,height:160}),m=Math.min(img.width,img.height);
   c.getContext('2d').drawImage(img,(img.width-m)/2,(img.height-m)/2,m,m,0,0,160,160);URL.revokeObjectURL(url);return c.toDataURL('image/jpeg',.8)}
-const msgs=id=>[...inbox.filter(m=>m.from===id),...sent.filter(m=>m.to===id)].sort((a,b)=>a.t-b.t);
+const msgs=id=>[...inbox.filter(m=>(m.gid||m.from)===id),...sent.filter(m=>m.to===id)].sort((a,b)=>a.t-b.t);
 const fail=t=>{app.replaceChildren(h('div',{className:'reg'},h('h2',{textContent:'Комета'}),h('p',{textContent:t})))};
 const oops=e=>{const p=document.getElementById('err');if(p)p.textContent='Не сохранилось. Проверьте интернет.'};
 
 const TABS=['list','contacts','settings','profile'];let tab=0;
 const go=v=>{app.style.setProperty?.('--dx',Math.sign(TABS.indexOf(v)-TABS.indexOf(view))*48+'px');view=v;query='';render()};
 function nav(){const from=tab,to=tab=TABS.indexOf(view);return h('nav',{},h('span',{className:'pill',style:`--from:${from};--to:${to}`}),...[['list','chat','Чаты'],['contacts','users','Контакты'],['settings','gear','Настройки'],['profile','user','Профиль']].map(([v,i,t])=>h('button',{type:'button',className:view===v?'on':'',onclick:()=>go(v)},h('i',{},ic(i)),t)))}
-const unread=id=>inbox.filter(m=>m.from===id&&m.t>(reads[id]||0)).length;
-function seen(){const t=Math.max(0,...inbox.filter(m=>m.from===peer).map(m=>m.t));if(t>(reads[peer]||0)){reads[peer]=t;db.doc('data/users/'+uid+'/lists/read/'+peer).set({t}).catch(()=>{})}}
+const unread=id=>inbox.filter(m=>(m.gid||m.from)===id&&m.t>(reads[id]||0)).length;
+function seen(){const t=Math.max(0,...inbox.filter(m=>chatOf(m)===peer).map(m=>m.t));if(t>(reads[peer]||0)){reads[peer]=t;db.doc('data/users/'+uid+'/lists/read/'+peer).set({t}).catch(()=>{})}}
 function setTheme(light){document.documentElement.classList.toggle('light',light);try{localStorage.setItem('light',light?'1':'')}catch{}}
 function register(){
   const name=h('input',{placeholder:'Имя',maxLength:40,value:me?.name||''}),
@@ -428,7 +481,7 @@ function row(u,sub,t,n){return h('div',{className:'row',onclick:()=>open(u.id)},
   h('div',{className:'line'},h('b',{textContent:u.name}),h('small',{className:'time',textContent:t?when(t):''})),
   h('div',{className:'line'},h('small',{textContent:sub}),...(n?[h('span',{className:'badge',textContent:n})]:[]))))}
 async function open(id){peer=id;view='chat';render();
-  if(!contacts.has(id)){contacts.add(id);try{await db.doc('data/users/'+uid+'/lists/contacts/'+id).set({t:Date.now()})}catch(x){oops(x)}}}
+  if(!groups[id]&&!contacts.has(id)){contacts.add(id);try{await db.doc('data/users/'+uid+'/lists/contacts/'+id).set({t:Date.now()})}catch(x){oops(x)}}}
 function fillList(){
   const box=document.getElementById('list');if(!box)return;
   const q=query.trim().replace(/^@/,'').toLowerCase(),all=Object.values(users).filter(u=>u.id!==uid);
@@ -436,7 +489,10 @@ function fillList(){
   const book=view==='contacts';
   const found=q?all.filter(u=>u.nick.includes(q)||u.name.toLowerCase().includes(q)||(q.length>5&&u.phone?.replace(/\D/g,'').includes(q.replace(/\D/g,'')||'x')))
     :all.filter(u=>contacts.has(u.id)||(!book&&last(u))).sort((a,b)=>book?a.name.localeCompare(b.name):(last(b)?.t||0)-(last(a)?.t||0));
-  box.replaceChildren(...found.map(u=>{const m=!q&&!book&&last(u);return row(u,m?label(m.text):'@'+u.nick+(u.phone?' · '+u.phone:''),m?.t,m?unread(u.id):0)}));
+  if(!book)found.push(...Object.values(groups).filter(g=>!g.left&&(!q||g.name.toLowerCase().includes(q))));
+  if(!book&&!q)found.sort((a,b)=>(last(b)?.t||0)-(last(a)?.t||0));
+  box.replaceChildren(...found.map(u=>{const m=!book&&(!q||u.m)&&last(u),g=!!u.m,who=g&&m&&m.from!==uid?(users[m.from]?.name||'')+': ':'';
+    return row(u,isTyping(u.id)?'печатает…':m?who+label(m.text):g?'Группа':'@'+u.nick+(u.phone?' · '+u.phone:''),m?.t,m?unread(u.id):0)}));
   if(!found.length)box.append(h('p',{className:'mut',textContent:q?'Никого не найдено':book?'Контактов пока нет. Найдите друга через поиск.':'Пока нет чатов. Найдите друга по юзернейму.'}));
 }
 function fillChat(){
@@ -444,6 +500,7 @@ function fillChat(){
   const box=document.getElementById('chat');if(!box)return;
   const all=msgs(peer),before=box.dataset.n,grew=before===undefined||all.length>+before;box.dataset.n=all.length;
   const want=all.map((m,i)=>bubble(m,before!==undefined&&grew&&i===all.length-1));
+  want.forEach((e,i)=>{e.rx.textContent=reactionsFor(all[i])});
   [...box.children].forEach(c=>{if(!want.includes(c))c.remove()});
   want.forEach((e,i)=>{if(box.children[i]!==e)box.insertBefore(e,box.children[i]||null)});
   if(grew)box.scrollTop=box.scrollHeight;seen();
@@ -457,13 +514,13 @@ function render(){
   if(view==='list'||view==='contacts'){
     const s=h('input',{placeholder:'Поиск по юзернейму или имени',value:query,oninput:()=>{query=s.value;fillList()}});
     app.replaceChildren(h('header',{},h('b',{textContent:view==='list'?'Комета':'Контакты'})),h('div',{className:'search'},s),h('p',{className:'err',id:'err'}),h('div',{className:'scroll'+(fresh?' enter':''),id:'list'}),
-      h('button',{className:'fab',ariaLabel:'Новый чат',onclick:()=>s.focus()},ic('plus')),nav());
+      h('button',{className:'fab',ariaLabel:'Новый чат',onclick:()=>menu('Новое',[['Создать группу',newGroup],['Найти человека',()=>s.focus()]])},ic('plus')),nav());
     return fillList();
   }
-  const u=users[peer];if(!u){view='list';return render()}
+  const g=groups[peer],u=g&&!g.left?g:users[peer];if(!u){view='list';return render()}
   const to=peer,i=h('input',{placeholder:'Сообщение',maxLength:2000,value:drafts[to]||''});
   const send=h('button',{ariaLabel:'Отправить'}),sync=()=>send.replaceChildren(ic(rec||i.value.trim()?'send':'mic'));
-  i.oninput=()=>{drafts[to]=i.value;sync()};
+  i.oninput=()=>{drafts[to]=i.value;sync();if(i.value.trim())typingPing(to)};
   const pick=h('input',{type:'file',multiple:true,hidden:true});
   pick.onchange=async()=>{const files=[...pick.files];pick.value='';
     for(const file of files){note('Отправляю…');try{await sendFile(to,file);note('')}
@@ -487,11 +544,11 @@ function render(){
     note('');i.value='';i.disabled=true;i.placeholder='● Запись 0:00';clip.replaceChildren(ic('x'));sync();
     timer=setInterval(()=>{i.placeholder='● Запись '+time();if(Date.now()-t0>180000)rec?.stop(true)},300)}
   f.onsubmit=async e=>{e.preventDefault();if(rec)return rec.stop(true);
-    const text=i.value.trim();if(!text)return record();i.value='';drafts[to]='';sync();
+    const text=i.value.trim();if(!text)return record();lastPing=0;i.value='';drafts[to]='';sync();
     try{await sendText(to,text)}catch(x){i.value=drafts[to]=text;sync();oops(x)}};
   sync();
   app.replaceChildren(h('header',{},h('button',{className:'icon',ariaLabel:'Назад',onclick:()=>{view='list';render()}},ic('back')),avatar(u),h('b',{},u.name,h('small',{id:'status'})),
-      h('button',{className:'icon',ariaLabel:'Позвонить',onclick:()=>startCall(false)},ic('phone')),h('button',{className:'icon',ariaLabel:'Видеозвонок',onclick:()=>startCall(true)},ic('video')),
+      ...(g?[]:[h('button',{className:'icon',ariaLabel:'Позвонить',onclick:()=>startCall(false)},ic('phone')),h('button',{className:'icon',ariaLabel:'Видеозвонок',onclick:()=>startCall(true)},ic('video'))]),
       h('button',{className:'icon',ariaLabel:'Меню чата',onclick:chatMenu},ic('dots'))),
     h('div',{className:'scroll'+(fresh?' slide':''),id:'chat'}),h('p',{className:'err',id:'err'}),f);
   fillChat();
@@ -507,15 +564,18 @@ async function main(saved){
   const watch=(path,key,fn)=>db.collection(path).onSnapshot(s=>{fn(s.docs.map(d=>({...d.data(),id:d.id})));
     ready.add(key);
     if(key==='u'&&started)unseal();
-    if(!started&&ready.size===6){started=true;me=users[uid];
+    if(!started&&ready.size===8){started=true;me=users[uid];setTimeout(()=>{inbox.forEach(learn);update()},1000);
       beat(!document.hidden);setInterval(()=>{if(!document.hidden)beat(true);showStatus();if(view==='list'||view==='contacts')fillList()},60000);
       document.addEventListener('visibilitychange',()=>{if(!call)beat(!document.hidden)});addEventListener('pagehide',()=>beat(false));
       setTimeout(pump,1500);
       (me?myKey().then(()=>unseal()):Promise.resolve()).then(render,()=>fail('Не удалось загрузить ключ. Обновите страницу.'))}else update()},()=>fail('Нет доступа к серверу. Проверьте правила базы и обновите страницу.'));
   watch('data/users/'+uid+'/lists/read','r',a=>reads=Object.fromEntries(a.map(x=>[x.id,x.t])));
   watch('data/users/'+uid+'/lists/themes','t',a=>themes=Object.fromEntries(a.map(x=>[x.id,x.n])));
+  watch('data/users/'+uid+'/lists/reactions','x',a=>myReacts=Object.fromEntries(a.map(x=>[x.id,x])));
+  watch('data/users/'+uid+'/lists/groups','g',a=>groups=Object.fromEntries(a.map(x=>[x.id,x])));
   watch('users','u',a=>users=Object.fromEntries(a.map(x=>[x.id,x])));
-  watch('inbox/'+uid+'/msgs','i',a=>{raw=a.filter(m=>!m.sig);signals=a.filter(m=>m.sig);pump();unseal()});
+  watch('inbox/'+uid+'/msgs','i',a=>{raw=a.filter(m=>!m.sig);reactIn=a.filter(m=>m.sig==='react');signals=a.filter(m=>m.sig&&m.sig!=='react'&&m.sig!=='typing');
+    typingIn(a.filter(m=>m.sig==='typing'));pump();unseal();if(started&&view==='chat')fillChat()});
   watch('data/users/'+uid+'/lists/sent','s',a=>sent=join(a,'d'));
   watch('data/users/'+uid+'/lists/contacts','c',a=>contacts=new Set(a.map(x=>x.id)));
 }
